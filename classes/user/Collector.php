@@ -804,31 +804,41 @@ class Collector implements CollectorInterface
                     ? [Locale::getLocale(), Application::get()->getRequest()->getSite()->getPrimaryLocale()]
                     : array_values($this->orderLocales)
             );
-            $sortedSettings = array_values($this->orderBy === self::ORDERBY_GIVENNAME ? $nameSettings : array_reverse($nameSettings));
+
+            $sortedSettings = array_values(
+                $this->orderBy === self::ORDERBY_GIVENNAME 
+                    ? $nameSettings 
+                    : array_reverse($nameSettings)
+            );
+
             $query->orderBy(
                 function (Builder $query) use ($sortedSettings, $locales): void {
-                    $query->fromSub(fn (Builder $query) => $query->from(null)->selectRaw(0), 'placeholder');
                     $aliasesBySetting = [];
+
                     foreach ($sortedSettings as $i => $setting) {
                         $aliases = [];
                         foreach ($locales as $j => $locale) {
-                            $aliases[] = $alias = "us_{$i}_{$j}";
-                            $query->leftJoin(
-                                "user_settings AS {$alias}",
-                                fn (JoinClause $join) => $join
-                                    ->on("{$alias}.user_id", '=', 'u.user_id')
+                            $alias = "us_{$i}_{$j}";
+                            $aliases[] = $alias;
+
+                            $query->leftJoin("user_settings AS {$alias}", function (JoinClause $join) use ($alias, $setting, $locale) {
+                                $join->on("{$alias}.user_id", '=', 'u.user_id')
                                     ->where("{$alias}.setting_name", '=', $setting)
-                                    ->where("{$alias}.locale", '=', $locale)
-                            );
+                                    ->where("{$alias}.locale", '=', $locale);
+                            });
                         }
                         $aliasesBySetting[] = $aliases;
                     }
-                    // Build a possibly long CONCAT(COALESCE(given_localeA, given_localeB, [...]), COALESCE(family_localeA, family_localeB, [...])
-                    $coalescedSettings = array_map(
-                        fn (array $aliases) => 'COALESCE(' . implode(', ', array_map(fn (string $alias) => "{$alias}.setting_value", $aliases)) . ", '')",
+                    
+                    $coalesceExpressions = array_map(
+                        fn(array $aliases) => sprintf(
+                            "COALESCE(%s, '')",
+                            implode(', ', array_map(fn($alias) => "{$alias}.setting_value", $aliases))
+                        ),
                         $aliasesBySetting
                     );
-                    $query->selectRaw('CONCAT(' . implode(', ', $coalescedSettings) . ')');
+                    
+                    $query->selectRaw(sprintf('CONCAT(%s)', implode(', ', $coalesceExpressions)));
                 },
                 $this->orderDirection
             );
